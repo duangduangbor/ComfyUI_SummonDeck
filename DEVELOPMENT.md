@@ -2,8 +2,8 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | 1.5.4 |
-| 归档日期 | 2026-11-17 |
+| 版本 | 1.11.1 |
+| 归档日期 | 2026-11-21 |
 | 运行环境 | Windows 10 · ComfyUI 0.45.3 · Python 3.10.11（整合包内置）· RTX 3060 Ti 8G |
 | 插件目录 | `ComfyUI/custom_nodes/ComfyUI_SummonDeck/` |
 | 数据目录 | `ComfyUI/user/default/character_workbench/`（**与原名一致，故意没改**） |
@@ -66,6 +66,7 @@ AI 出图里最烦的不是画得难看，是**同一个人画两次就变脸**�
 | `presets.py` | 预设定义、`VIEWS`、`VIEW_GUIDES`、提示词组装、`apply_inject` | 视图文案与喂模型的指令**同源** |
 | `preset_store.py` | 用户在画布上改过的预设覆写 | 内置基线 + `presets/<id>.json` 两层 |
 | `runner.py` | 任务队列、提交 `/prompt`、轮询、入库 | 内存任务表 `JOBS`，单任务串行 |
+| `studio.py` | **傻瓜模式**：模型盘点/分类、recipe（配方）、拼 API 图、任务、存成卡 | 不碰画布，只依赖 ComfyUI 自带节点；`/character_workbench/studio/*` |
 | `probe.py` | 探测本机模型 | 读 safetensors 头里的层命名，不猜文件名 |
 | `sheet_templates.py` | 整表模式的触发句模板 | 触发句不能动，只换身份条目 |
 | `workflow_io.py` | UI 格式 workflow → API prompt | 预设存的是 UI 格式，提交要 API 格式 |
@@ -205,6 +206,18 @@ user/default/character_workbench/
 | 1.5.2（预设） | 底座换 `qwen-image-2.1-step90000-FP8-comfy`，cfg 1.0 → **3.0**（这个底座 cfg<1.5 会糊成一片、脸熔掉）；`need.patterns` 改成按优先级排序，当前主用模型写最前面，避免默认挑到同族的 14G bf16 版本 |
 | **1.5.3（回退 + 修根因）** | 底座退回 `(Qwen2.1)redqw21UNLOCKED...V1T2I_bf16`，**移除 LoRA**，cfg 回 1.0 / 20 步。**关键：编码节点由 `TextEncodeQwenImage21`（`images` 参数）改成 `TextEncodeQwenImageEdit`（`image` 入口）** —— 实测前者在纯 T2I 权重上条件被完全忽略，参考图等于没接（给黑发白裙女孩，出图变蓝衬衫男人）；后者身份/发型/服装全保住。预设新增节点 11 做负向（cfg 1.0 不参与计算），`need.patterns` 首选 `*redqw21*` |
 | **1.5.4（多图 + 失效保护）** | ① **`_quick_cards` 给失效文件打 `missing`，`run()` 里把它们从 entities 剔除** —— 之前文件不在了仍占一个编号，`paths` 却不含它，导致后面所有 `image N` 整体前移（实测构图图失效时，`image 1` 变成台上的怪物，整张图跟着跑偏）。② 前端 `syncHighlight` 改成扫描**所有** `@xxx`：认得出的上色，认不出的标红 + 波浪线；临时图 `onerror` 时置 `ref.broken`，不再上色。③ 画布工作流 `Qwen2.1-redqw · 角色卡参考出图.json` 改 `TextEncodeQwenImageEditPlus` + 参考图1/2/3 三路，提示词从「原始提示词」改接「提示词」，新增 `StringConcatenate` 固定说明（image 1 只借场景、不借人脸）|
+| **1.5.5（姿势参考 + 单入口）** | ① 提示词入口收敛成一处：编码节点 `prompt` 控件清空（由连线接管）、`String Concatenate` 折叠并改名「① 姿势/环境替换说明 · 自动拼接，别改」，说明栏顶部写清「只在这个节点写」。② 固定说明改成正向位置指定（`draw image 2 exactly where the man stands, same pose`）—— 原来写「不要出现原图的人」这种否定句模型直接无视，1600 宽下会把照片里的爸爸画回来。③ 追加 `hair/clothing/accessories come ONLY from the character references`，解决女孩沿用参考图黄裙 + 蓝书包的问题。④ 默认画幅降到 1024×640 / 12 步：实测同提示词 1024 三次全部干净、1600×992 两次都出残影（画布越大越照搬参考照片），大图改走 ReCaVSR 超分 |
+| **1.5.6（场景参考内置）** | ① **固定说明搬进节点**：新增 `build_scene_block()`，按引用关系生成通用替换说明（image 1 定构图/机位/光线/姿势，image 2..N 顶掉照片里的人，外观只认角色卡），**不含任何具体外观/性别/姿势细节** —— 换照片、换卡都不用改。② `resolve_prompt()` 新增 `priority` 参数：场景参考开启时把场景图整体提到最前，**`@参考1` 写在第几个都行**，编号不会再因为 `@` 顺序反了而错位。③ 节点头部新增 **☑ 场景/姿势参考** 开关（payload `scene`，默认关，视频工作流不受影响）。④ 画布工作流删掉 `StringConcatenate` 固定说明节点，提示词直连 `TextEncodeQwenImageEditPlus.prompt`，只剩一个输入框。⑤ 前端补 `.cw-scene-row` 样式，`MIN_CONTENT_HEIGHT` 440 → 466 |
+| **1.11.1（修复：排队任务丢参考图）** | 现象：快速参考图「生成 → 删掉换下一张」循环，排到后面几个任务突然变成无参考图的文生图。原因：点 × 时立刻 `unlink()` 图片文件，但已排队的任务执行时才按文件名读 —— 文件没了，节点把它当失效跳过。修复：`/quick/ref/delete` 先扫 `PromptServer.prompt_queue`（运行中 + 排队中）的 prompt JSON，只要还有任务引用就先保留文件（返回 `kept:true`），队列空了再正常删。实测：两张不同参考图各排一个任务、排完立刻删两张 → 文件保留，产出 B 精确复现城市夜景参考（白狐加在天际线前）。 |
+| **1.11.0（分类 tab / 卡片拖拽 / 多段合成）** | ① 工作室角色卡分类从「分组」改成**卡片上方 tab**（全部 + 各分类，带数量），点一下过滤。② 分镜卡片右下角加拖拽把手：同时改卡片宽度（200~560）和视频预览高度（110~500），存进分镜；提示词框继续用原生 `resize: vertical`。③ `.cw-board` 加 `min-height:320px`，避免工具栏/合成条把分镜区挤成一条。④ 多选合成：分段左上角勾选框（按勾选顺序编号），`/studio/compose` 用 imageio-ffmpeg 的 ffmpeg 先 concat+copy、失败再重编码；实测两段 320×416/362 帧 → 724 帧 4.84MB。 |
+| **1.10.2（提示词可拉伸 + 卡分类）** | ① 工作室主提示词框和每段提示词框都去掉 `max-height` 上限，`resize: vertical` 可拖右下角拉大拉小（最小高度下调到 64/44px）。② 「我的角色」按卡库分类分组：分类色点 + 名字 + 数量，空分类不显示，没有分类的归到「未分类」。③ 新建角色表单加了分类下拉，`/studio/card` 收 `categoryId`（实测建到「场景」分类成功）。 |
+| **1.10.1（视频自定义尺寸）** | 视频分镜的「清晰度 240/320/480p」换成和图片一样的**比例 + 宽高输入 + 锁比例**：比例 chip 按当前宽度换算高度，锁上时改一边另一边自动跟，取消自由填（32 对齐，256~2048）。分镜里存 `width/height/locked/ratio`，老分镜只存 `res` 的自动补算。实测 640×352 / 2 秒 / 4 步 = 190.7 秒，成片确实是 640×352。 |
+| **1.10.0（LoRA 加载）** | ① 工作室图片/视频两条配方都加了 LoRA：最多 3 个，每个独立强度（0~2）。图片串在 `UNETLoader` → `QwenImage21Cache` 之间；视频排在自动加速 LoRA（turbo）后面，一起串成 `LoraLoaderModelOnly` 链。② `/studio/run` 收 `loras`，名字必须在本机 `loras` 列表里，否则直接报错（实测非法名被拒）。③ 图片的 LoRA 存草稿、视频的存在分镜里。④ 实测 H3 + `HMNSFW-Extreme-Realism`（0.8）+ 成年角色卡 芽纱（18 岁）：240p/2s/6 步，165.7 秒出片，画面正常。⑤ 注意：LoRA 是 H3 架构（`diffusion_model.blocks.*` + `audio_patch_proj`），挂到 Qwen 上不匹配。 |
+| **1.9.0（视频工作台）** | ① 视频分镜接上工作台：`refs`（@ 的卡，最多 4 路 → `ref_image_0..3`）和 `guide`（起手帧 → AddGuide 钉第 0 帧）彻底分开 —— 这是「接力 + 角色一致」的正解。② 每段提示词支持 @，服务端用 `<Picture {n}>` 模板走 `nodes.resolve_prompt` + `build_desc_block`，和画布同规则。③ UI：台上卡片角标 + 工作台 chips（点段落提示词框后点 chip 插入该段）；视频模式卡片右下角「＋素材」把卡当起点。④ 段卡底部显示「起手：上一段尾帧 · 角色：N 个」。⑤ 实测：浪客卡 + 狐狸素材，段1/段2 各 130~155 秒（240p/2s），角色一直对、段2 首帧接段1 尾帧。 |
+| **1.8.0（工作室工作台 + @）** | ① 工作室接上画布同一套工作台：侧栏点卡 = 上台/下台（`store.toggleStage`），台上角标「台上」。② 图片配方加「工作台」行：chips 点一下插 `@名字`；`/studio/run` 收 `workbench`，服务端直接调 `nodes.resolve_prompt` + `build_desc_block` —— **@ 顺序=参考图编号、身份锚定自动拼**，和画布节点完全同规则。③ 多角色走 `TextEncodeQwenImageEditPlus` 的 image1..3（最多 3 路）。④ 参考图与工作台并存时：提示词里没 @ 优先用手动参考图，有 @ 走卡片。⑤ 实测：@浪客+@糯米 雪夜牵手（118 秒）；UI 上台/插 @ 正常。 |
+| **1.7.1（工作室角色入口）** | ① 工作室侧栏加「我的角色」：卡库缩略图网格，点一张就把它放进参考图（图片配方）或追加成素材节点（视频分镜）。② 「＋ 新建角色」：填名字 + 选图 → 直接建正式卡（`/studio/card`），和 `@` 体系共用。③ `/studio/ref-from-card` 把卡片底稿塞进 input 当参考。④ 实测：19 张卡渲染正常，点卡进参考、新建卡均通过。 |
+| **1.7.0（视频分镜 + 锁比例）** | ① `h3_video` recipe：H3 参数化（分辨率档/段长/步数/参考图），走 `MiniMaxH3AddGuide` 把参考图**钉成第 0 帧** —— 没有它，接力只是"主体一致"，构图会重新洗牌（实测对比：段B首帧 vs 段A尾帧）。② 工作室加**分镜树**：一个框=一段，`＋接一段` 接力，同一框多次=分叉（按列排、按颜色区分）；每段有自己的提示词、视频、状态；分镜存 localStorage。③ 图片尺寸改成**比例预设 + 锁比例**：勾上时改一边另一边按比例自动算，取消自由填。④ `studio/frame` 抽尾帧（cv2），修了 subfolder 拼路径的 bug。⑤ 实测：2 秒 / 240p / 6 步，单段约 110~120 秒；段A→段B 接力首尾帧基本重合。 |
+| **1.6.0（傻瓜模式 / 工作室）** | ① 新增 `studio.py`：**不碰画布**，在服务端拼 API 图直接提交。模型盘点读 safetensors 头分类（主模型 / 视频模型 / CLIP / VAE / LoRA + 家族 + 量化），qwen 家族自动配齐 unet/clip/vae。② recipe 机制：`qwen_image`（有参考图=编辑，没有=文生图），参数只暴露尺寸/步数/张数/种子。③ 接口 `/character_workbench/studio/{models,run,job,upload,save,cancel}`。④ 前端 `cw-studio.js`：工作室浮层 + **侧边栏「怪兽牌组」入口**（不用建节点也能开），结果可「存成卡」直接进卡库。⑤ 实测：1024×640 / 12 步，狐狸参考图改图 ~43 秒（热）；文生图 ~32 秒。⑥ 视频可行性：H3 现有工作流 240p / 48 帧 / 6 步 = 448×256·2.3 秒，131 秒出片 —— 路线通，recipe 留到 1.7 |
 
 ---
 

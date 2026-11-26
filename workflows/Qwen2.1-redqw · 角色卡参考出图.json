@@ -1,8 +1,8 @@
 {
   "id": "charcard-qwen21-workbench",
   "revision": 0,
-  "last_node_id": 17,
-  "last_link_id": 25,
+  "last_node_id": 16,
+  "last_link_id": 26,
   "nodes": [
     {
       "id": 1,
@@ -133,7 +133,7 @@
           "name": "提示词",
           "type": "STRING",
           "links": [
-            24
+            26
           ],
           "slot_index": 1
         },
@@ -203,9 +203,9 @@
         "Node name for S&R": "CharacterWorkbench"
       },
       "widgets_values": [
-        "{\"prompt\": \"保持参考图1中人物的面部特征、五官比例与长相完全不变，为她换上深蓝色针织连衣裙，站在午后落地窗前，中景半身，柔和自然光从侧后方打来，写实电影感人像。\"}"
+        "{\"prompt\":\"参考 @参考1 的构图、景别和光线，两个人手牵着手并排往前走。改成真人写实风格，把男人换成 @浪客，女孩换成 @糯米。\",\"scene\":true}"
       ],
-      "title": "④ 选卡上台 · 写提示词"
+      "title": "④ 选卡上台 · 写提示词（唯一输入口）"
     },
     {
       "id": 6,
@@ -245,8 +245,8 @@
       },
       "widgets_values": [
         "lanczos",
-        1600,
-        992,
+        1024,
+        640,
         "center"
       ],
       "title": "① 改宽高 → 出图画幅（32 的倍数）"
@@ -394,7 +394,8 @@
           "widget": {
             "name": "prompt"
           },
-          "link": 25
+          "link": 26,
+          "label": "提示词（自动，来自怪兽牌组）"
         }
       ],
       "outputs": [
@@ -411,7 +412,7 @@
         "Node name for S&R": "TextEncodeQwenImageEditPlus"
       },
       "widgets_values": [
-        "参考@参考1 的构图、景别和光线，两个人手牵着手并排往前走，镜头略低。改成真人写实风格：把男人换成 @浪客，女孩换成 @糯米。"
+        ""
       ],
       "title": "编码：三路参考 → 条件"
     },
@@ -467,13 +468,13 @@
       "widgets_values": [
         42,
         "randomize",
-        20,
+        12,
         1,
         "euler",
         "simple",
         1
       ],
-      "title": "⑦ 采样：25 步 / cfg 1.0 / euler / simple"
+      "title": "⑦ 采样：12 步 / cfg 1.0 / euler / simple"
     },
     {
       "id": 11,
@@ -560,7 +561,7 @@
       ],
       "size": [
         560,
-        1060
+        1240
       ],
       "flags": {},
       "order": 12,
@@ -571,7 +572,7 @@
         "Node name for S&R": "MarkdownNote"
       },
       "widgets_values": [
-        "## 角色卡工作台 · Qwen2.1 参考出图（redqw21 · 多图）\n\n**台上选卡 + 拖临时图 → 三路参考进条件 → 出图。**\n\n### 底座\n`(Qwen2.1)redqw21UNLOCKEDREDGPTK2tAE_redqw21UNLOCKEDV1T2I_bf16.safetensors`\nCLIP `qwen3vl_8b_w4a8` / VAE `qwen_image_2.1_vae_bf16` · **cfg 1.0 / 20 步 / euler simple** · 无 LoRA\n\n### 三路各管什么\n| 输入 | 接哪一路 | 作用 |\n|---|---|---|\n| image 1 | 参考图1 | 构图 / 景别 / 背景 / 光线（**人物不从这里来**）|\n| image 2 | 参考图2 | 第一个人物 |\n| image 3 | 参考图3 | 第二个人物 |\n\n编码节点上面的 `String Concatenate` 是一段**固定说明**（英文），自动拼在你的提示词前面，\n专门告诉模型「image 1 只借场景、不借人脸」。不要删它，删了模型容易把构图图里的人一起画进来。\n\n### 动作必须写成具体句子（实测踩过）\n只写「参考 image 1 的动作」，模型基本抓不住 —— 它会把背景、人物换对，但两个人就那么站着，\n**不会牵手、不会往前走**。写成具体动作就稳了：\n\n> ✅ 两个人手牵着手并排往前走，镜头略低\n> ❌ 参考图1 的动作\n\n景别、机位也一样：「中景」「略低角度」「正面」比「参考构图」有用得多。\n\n### 提示词用哪一路\n节点接的是 **「提示词」**，不是「原始提示词」。「提示词」会把 `@名字` 换成 image 1 / 2 / 3，\n并把「谁是谁、长什么样」的设定块放最前；「原始提示词」不换，模型看到字面的 `@浪客` 等于没说。\n\n**编号 = `@` 在句子里出现的先后顺序**：默认例句里 @参考1 第一、@浪客 第二、@糯米 第三，\n于是 image 1 = 参考1、image 2 = 浪客、image 3 = 糯米。顺序反了编号跟着反 ——\n**看节点上「引用对照」的编号表，别靠印象。**\n\n### 提示词里要写「换成什么」\n只说「换成 @浪客」，模型只换头、身体还是原图的衬衫短裤。补外形就正常：\n`秃头、蓝色发光的独眼、尖牙、瘦长的黑色身躯`。\n\n### 画幅\n`Image Scale` 的 width / height = 出图尺寸，**32 的倍数**。下面 `Get Image Size`\n自动读尺寸建 latent，**不用改第二处**。\n「③ 走哪条」= true 精确宽高（居中裁）；false 只按长边等比缩放。\n\n### 耗时（3060 Ti 8G，832×1216）\n12 步 ≈ 115~170 秒，20 步 ≈ 2.5~4 分钟。三图比单图慢约 30%。\n\n### 只有一个人物\nimage 3 会收到灰图，**实测无害**（不发灰、不出灰块）。只上一张卡时别写「把第二个换成…」。\n"
+        "## 角色卡工作台 · Qwen2.1 参考出图（redqw21 · 多图）\n\n> ### ✍️ 提示词只有一个输入框\n> **就是左边「怪兽牌组」节点里那个框。** 写完点运行，后面全自动。\n> 编码节点的 `提示词` 口由连线接管（是空的，不用填）；\n> 那种「手写一段固定说明再拼起来」的节点已经去掉了 —— 说明由节点自己生成。\n\n### 场景/姿势参考怎么用（已实测）\n1. 把一张真人照片拖进「快速参考图」（或直接 Ctrl+V）。\n2. 在提示词里 `@` 它。**写在第几个都行** —— 勾了开关它固定是 image 1。\n3. 勾上节点里的 **☑ 场景/姿势参考**。\n4. 按顺序 `@` 角色卡：第一个 `@` 的角色站照片里第一个人（从左往右）的位置，第二个站第二个。\n\n| 场景图负责 | 场景图不负责 |\n|---|---|\n| 街道/背景、机位、景别、光线 | 人脸、发型、肤色 |\n| 站位、朝向、走路姿势、牵手关系 | 衣服（除非角色卡里写了）|\n\n勾上之后节点会自动在提示词最前面加一段通用说明（英文，讲「图 1 定构图和姿势、\n图 2..N 的角色顶掉图里的人、外观只认角色卡」）。**这段说明不含任何具体人物描述**，\n换照片、换卡都不用改它 —— 谁长什么样由卡片自己的「身份锚定」负责。\n\n### 提示词照这个句式抄\n```\n参考 @参考1 的构图、景别和光线，两个人手牵着手并排往前走。\n改成真人写实风格，把男人换成 @浪客，女孩换成 @糯米。\n```\n- 动作、景别照照片写就行（现在由 image 1 承担，不用堆形容词）\n- 想换背景就补一句「把背景换成深夜雨巷」；**别删「参考 @… 构图」这句**\n- 角色外观不用在提示词里重写，卡片里的「身份锚定」会自动带上\n\n### 底座\n`(Qwen2.1)redqw21UNLOCKEDREDGPTK2tAE_redqw21UNLOCKEDV1T2I_bf16.safetensors`\nCLIP `qwen3vl_8b_w4a8` / VAE `qwen_image_2.1_vae_bf16` · **cfg 1.0 / 12 步 / euler simple** · 无 LoRA\n\n### 画幅（这条很关键，别乱调大）\n`Image Scale` 的 width / height = 出图尺寸，**32 的倍数**；`Get Image Size` 自动建 latent，不用改第二处。\n\n**建议 1024 宽以内**：横 1024×640 / 方 1024×1024 / 竖 640×1024。实测同一句提示词，\n1024×640 三次全部干净；1600×992 两次都把照片里那个爸爸的残影画了回来 ——\n**画布越大，它对参考照片照搬得越狠，原图的人越容易被一起搬进来。**\n\n要出大图：先用 1024 出，再走 `ReCaVSR-视频超分-2x` 那条链放大到 2048，比直接大画布稳。\n\n### 耗时（3060 Ti 8G）\n1024×640 / 12 步 ≈ 4 分钟（含模型加载，第二张起 ≈ 2.5 分钟）。\n\n### 只有一个人物\nimage 3 会收到灰图，**实测无害**。只上一张卡时别写「把第二个换成…」。\n\n### 想核对最终提示词\n把「怪兽牌组」的「提示词」出口再接一个显示文本的节点就能看到（编码器那个口是连线的，看不到全文）。"
       ]
     },
     {
@@ -714,66 +715,6 @@
         1600,
         992,
         1
-      ]
-    },
-    {
-      "id": 17,
-      "type": "StringConcatenate",
-      "title": "固定说明（拼在提示词前面）",
-      "pos": [
-        940,
-        -130
-      ],
-      "size": [
-        360,
-        150
-      ],
-      "flags": {},
-      "order": 3,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "string_a",
-          "type": "STRING",
-          "widget": {
-            "name": "string_a"
-          },
-          "link": null
-        },
-        {
-          "name": "string_b",
-          "type": "STRING",
-          "widget": {
-            "name": "string_b"
-          },
-          "link": 24
-        },
-        {
-          "name": "delimiter",
-          "type": "STRING",
-          "widget": {
-            "name": "delimiter"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "name": "STRING",
-          "type": "STRING",
-          "slot_index": 0,
-          "links": [
-            25
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "StringConcatenate"
-      },
-      "widgets_values": [
-        "Image 1 is ONLY a reference for the scene: copy its camera angle, framing, background and lighting. Do not copy the faces, hair or clothes of the people in image 1. The first person becomes the character in image 2, the second person becomes the character in image 3. Photorealistic photograph.",
-        "",
-        "\n\n"
       ]
     }
   ],
@@ -939,17 +880,9 @@
       "IMAGE"
     ],
     [
-      24,
+      26,
       4,
       1,
-      17,
-      1,
-      "STRING"
-    ],
-    [
-      25,
-      17,
-      0,
       9,
       5,
       "STRING"

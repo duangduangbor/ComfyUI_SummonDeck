@@ -8,6 +8,7 @@
 import { app } from "../../scripts/app.js";
 import { store, el, injectStyle, assetUrl, isDarkTheme, toast, cwApi } from "./cw-core.js";
 import { openLibrary } from "./cw-library.js";
+import { openStudio, registerStudioSidebar } from "./cw-studio.js";
 
 const NODE_CLASS = "CharacterWorkbench";
 const DEFAULT_SIZE = [470, 664];
@@ -29,7 +30,7 @@ const DEFAULT_SIZE = [470, 664];
  * （后来又加了「快速参考图」区，最小高度从 300 提到 440 —— 同样是常量，
  *   逻辑没变，只是内容底噪变高了。）
  */
-const MIN_CONTENT_HEIGHT = 440;
+const MIN_CONTENT_HEIGHT = 466;
 
 /** 超过这个高度就认为是坏数据，加载时拉回默认尺寸 */
 const MAX_NODE_HEIGHT = 1600;
@@ -60,6 +61,9 @@ class WorkbenchUI {
     // 快速参考图：从外面拖/粘进来的临时素材。不进卡库，用完即扔。
     // 结构 { file: "_quick/xxx.png", name: "参考1" }
     this.quickRefs = [];
+    // 场景/姿势参考模式：图 1 只出构图和姿势，@ 的角色依次顶掉里面的人。
+    // 打开后节点会自动在提示词前面加一段通用替换说明（后端拼，前端只管开关）。
+    this.sceneMode = false;
     this.suggestIndex = 0;
     this.suggestions = [];
 
@@ -143,8 +147,51 @@ class WorkbenchUI {
     this.tagSel.value = "";
     this.tagSel.addEventListener("change", () => this.pushPayload());
 
+    // ---- 场景/姿势参考 ----
+    // 为什么做成开关而不是让用户在提示词里写固定说明：
+    // 固定说明一旦贴着某张照片写死（1.5.5 就是这样），换照片就得手改，
+    // 于是「只写一处」永远做不到。现在这段说明由后端按引用关系自动生成，
+    // 用户只需要在这里写一句人话。
+    this.sceneBox = el("input", { class: "cw-scene-box", type: "checkbox" });
+    this.sceneBox.addEventListener("change", () => {
+      this.sceneMode = !!this.sceneBox.checked;
+      this.sceneRow.classList.toggle("is-on", this.sceneMode);
+      this.updateSceneTip();
+      this.pushPayload();
+    });
+    this.sceneTip = el("span", { class: "cw-scene-tip" });
+    // 用 div 而不是 label：label 的「点文字转发给 checkbox」会被画布的
+    // pointerdown preventDefault 吃掉（实测点文字没反应），所以自己接。
+    this.sceneRow = el(
+      "div",
+      {
+        class: "cw-scene-row",
+        title:
+          "打开后：快速参考图 / 场景卡只提供构图、机位、光线和姿势，" +
+          "@ 的角色按顺序替换照片里的人。通用替换说明由节点自动写进提示词，" +
+          "换照片、换卡都不用改字。",
+      },
+      [
+        this.sceneBox,
+        el("span", { class: "cw-scene-name", text: "场景/姿势参考" }),
+        this.sceneTip,
+      ]
+    );
+    this.sceneRow.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.target === this.sceneBox) return;   // 点勾选框本身，原生行为已经处理
+      this.sceneBox.checked = !this.sceneBox.checked;
+      this.sceneBox.dispatchEvent(new Event("change"));
+    });
+
     this.headEl = el("div", { class: "cw-node-head" }, [
       el("div", { class: "cw-node-head-left" }, [this.countEl, this.tagSel]),
+      el("button", {
+        class: "cw-btn",
+        text: "🎛 工作室",
+        title: "傻瓜模式：不用连线，选模型 + 写一句就能出图",
+        onclick: () => openStudio(),
+      }),
       el("button", {
         class: "cw-btn cw-btn-accent",
         text: "角色库 ▸",
@@ -157,6 +204,7 @@ class WorkbenchUI {
       this.headEl,
       this.stageEl,
       this.qrefEl,
+      this.sceneRow,
       el("div", { class: "cw-prompt-wrap" }, [this.hl, this.ta]),
       this.quickEl
     );
@@ -437,6 +485,21 @@ class WorkbenchUI {
 
     this.qrefGrid.replaceChildren(...cells);
     this.qrefClearBtn.hidden = !refs.length;
+    this.updateSceneTip();
+  }
+
+  /** 开关旁边那句提示。勾了却没图时要说清楚「现在勾着也不会生效」。 */
+  updateSceneTip() {
+    if (!this.sceneTip || !this.sceneRow) return;
+    const has = this.quickRefs.some((r) => r.file && !r.broken);
+    if (!this.sceneMode) {
+      this.sceneTip.textContent = "第一张图定构图和姿势，@ 的角色依次替换里面的人";
+    } else if (has) {
+      this.sceneTip.textContent = "已开：快速参考图只出构图和姿势，角色按 @ 顺序顶替图里的人";
+    } else {
+      this.sceneTip.textContent = "已开，但还没拖图进来 —— 拖一张照片当场景/姿势参考";
+    }
+    this.sceneRow.classList.toggle("is-warn", this.sceneMode && !has);
   }
 
   pickQuickFile() {
@@ -912,8 +975,12 @@ class WorkbenchUI {
         .filter((r) => r.file)
         .map((r) => ({ file: r.file, name: r.name }));
       if (quick.length) payload.quick = quick;
+      if (this.sceneMode) payload.scene = true;
       if (this.tagSel?.value) payload.tag = this.tagSel.value;
       widget.value = JSON.stringify(payload);
+      // 记一下自己写进去的值：加载时的轮询恢复靠这个判断「是不是新值」，
+      // 否则用户刚打完字就被自己还原回去。
+      this.node.__cwRestored = widget.value;
     }
     app.graph?.setDirtyCanvas(true, true);
   }
@@ -924,14 +991,20 @@ class WorkbenchUI {
     let prompt = "";
     let quick = [];
     let tag = "";
+    let scene = false;
     try {
       const parsed = JSON.parse(widget.value);
       prompt = parsed && typeof parsed.prompt === "string" ? parsed.prompt : "";
       if (parsed && Array.isArray(parsed.quick)) quick = parsed.quick;
       if (parsed && typeof parsed.tag === "string") tag = parsed.tag;
+      scene = !!(parsed && parsed.scene);
     } catch (e) {
       prompt = typeof widget.value === "string" ? widget.value : "";
     }
+    this.sceneMode = scene;
+    if (this.sceneBox) this.sceneBox.checked = scene;
+    this.sceneRow?.classList.toggle("is-on", scene);
+    this.updateSceneTip();
     if (this.tagSel) {
       this.tagSel.value = tag;
       // 存的值不在选项里（老工作流 / 手改过 JSON）就退回「跟随设置」
@@ -1000,6 +1073,7 @@ app.registerExtension({
   async setup() {
     injectStyle();
     store.load().catch((e) => console.warn("[怪兽牌组] 预加载卡片库失败", e));
+    registerStudioSidebar();
   },
 
   async beforeRegisterNodeDef(nodeType, nodeData) {
@@ -1048,11 +1122,29 @@ app.registerExtension({
     nodeType.prototype.onConfigure = function (info) {
       const result = onConfigure?.apply(this, arguments);
       const node = this;
-      // widget 值在 configure 之后才恢复，所以延后一帧再读
-      requestAnimationFrame(() => {
-        normalizeSize(node);
-        node.__cw?.restoreFromPayload();
-      });
+
+      /**
+       * 工作流里的 payload 什么时候才写进 widget，各家前端版本不一样：
+       * 老版本 configure 之后就有了，0.45 实测要更晚 —— 只等一帧会读到空值，
+       * 表现就是「一打开工作流提示词框是空的、开关也是关的」。
+       * 所以改成轮询：读到跟上次不一样、且非空的值就恢复一次，最多试 2 秒左右。
+       */
+      let tries = 0;
+      let sized = false;
+      const tick = () => {
+        if (!sized) {
+          normalizeSize(node);
+          sized = true;
+        }
+        const w = node.widgets?.find((x) => x.name === "payload");
+        const value = typeof w?.value === "string" ? w.value : "";
+        if (value && value !== node.__cwRestored) {
+          node.__cwRestored = value;
+          node.__cw?.restoreFromPayload();
+        }
+        if (++tries < 12) setTimeout(tick, tries < 4 ? 40 : 160);
+      };
+      setTimeout(tick, 0);
       return result;
     };
 

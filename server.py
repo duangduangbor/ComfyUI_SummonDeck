@@ -311,13 +311,49 @@ async def upload(request):
     return ok({"card": card, "created": created, "url": f"{PREFIX}/asset?path={rel_file}"})
 
 
+def _queue_uses_file(rel: str) -> bool:
+    """还有排队/运行中的任务引用了这个文件吗？
+
+    快速参考图是「用完即扔」的，但**扔的时机不能早于任务执行**：
+    任务排队时只记了文件名，执行时才去磁盘读。用户点 × 时如果立刻删文件，
+    轮到那个任务执行时图已经不在了 —— 节点会把它当失效跳过，
+    表现就是「排到第几个开始突然变成没有参考图的文生图」。
+    """
+    try:
+        from server import PromptServer  # type: ignore
+
+        q = getattr(PromptServer.instance, "prompt_queue", None)
+        if q is None:
+            return False
+        items = list(getattr(q, "currently_running", {}).values()) + list(
+            getattr(q, "queue", []) or []
+        )
+    except Exception:
+        return False
+
+    for item in items:
+        try:
+            blob = json.dumps(item[2], ensure_ascii=False)
+        except Exception:
+            continue
+        if rel in blob:
+            return True
+    return False
+
+
 @routes.post(f"{PREFIX}/quick/ref/delete")
 async def quick_ref_delete(request):
-    """移除一个临时参考图槽时顺手把文件也删了。真删不掉也不影响用。"""
+    """移除一个临时参考图槽时顺手把文件也删了。
+
+    但如果还有任务排队引用它，就先留着 —— 等队列跑完再来删，
+    否则排队中的任务会拿不到这张图，悄悄退化成文生图。
+    """
     body = await _body(request)
     rel = (body.get("file") or "").strip()
     if not rel.startswith(f"{storage.QUICK_SUBDIR}/"):
         return fail("只能删临时参考图", 400)
+    if _queue_uses_file(rel):
+        return ok({"deleted": False, "kept": True, "reason": "queued"})
     path = storage.abs_asset(rel)
     if path:
         try:
@@ -753,6 +789,18 @@ async def preset_validate(request):
         "hasOutput": ("SaveImage" in types) or ("PreviewImage" in types),
         "ok": bool(api) and not issues and (("SaveImage" in types) or ("PreviewImage" in types)),
     })
+
+
+# --------------------------------------------------------------------------
+# 傻瓜模式（工作室）：不碰画布的出图接口，见 studio.py
+# --------------------------------------------------------------------------
+
+try:
+    from . import studio
+except ImportError:
+    import studio  # type: ignore
+
+studio.register_routes(PREFIX, ok, fail, _body)
 
 
 print("[怪兽牌组] HTTP 接口已挂载 →", PREFIX)

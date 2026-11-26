@@ -27,6 +27,10 @@ DEFAULT_DESC_TPL = "{ref} 是{name}。外观：{identity}。{variable}。"
 # 多角色/多对象同框最容易出的问题：特征互相串。给它一句硬约束比堆形容词管用。
 MULTI_HINT = "以上每个编号对应各自的参考图，请分别按对应图像还原，不要互相混用特征。"
 
+# 「场景/姿势参考」模式用的序数词。只用来指代「照片里第几个人」，
+# 不写「男人/女孩」这种具体身份 —— 那种写法换一张照片就失效了。
+SCENE_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth")
+
 DESC_MODES = {"off", "core", "full"}
 
 # 多路参考图出口的数量。视频模型（H3 ref2va、Wan 之类）每路只吃一张图，
@@ -125,6 +129,62 @@ def build_desc_block(used_cards, template, desc_tpl, mode):
     return block, applied
 
 
+def build_scene_block(scene_tags: list[str], char_tags: list[str]) -> str:
+    """生成「前几张图定场景和姿势，后面的角色图顶掉里面的人」这段通用说明。
+
+    scene_tags / char_tags 传的是已经展开好的引用标记（image 1 / image 2 …）。
+
+    三条不变量，都是 1.5.5 逐张对比试出来的，别改回去：
+      1. 只用正向写法（「把 image 2 的角色画在第一个人的位置」）。
+         否定句（「不要出现原图的人」）模型基本无视。
+      2. 服装/发型/脸只认角色卡，否则女孩会沿用照片里的黄裙和蓝书包。
+      3. **不写任何具体外观、性别、姿势细节**。这段是通用模板：
+         换一张照片、换一组卡都不用动它 —— 这正是 1.5.5 留下的坑。
+         谁长什么样由卡片自己的「身份锚定」负责（desc 设定块），这里不重复。
+    """
+    if not scene_tags:
+        return ""
+
+    scene = scene_tags[0]
+    scenes = " and ".join(scene_tags)
+    char_range = ""
+    if len(char_tags) > 1:
+        char_range = f"{char_tags[0]} to {char_tags[-1]}"
+    elif char_tags:
+        char_range = char_tags[0]
+
+    lines = [
+        f"{scenes} {'is' if len(scene_tags) == 1 else 'are'} the scene and pose reference. "
+        f"Rebuild the same background, environment, props, camera angle, framing and "
+        f"lighting as {scene}."
+    ]
+
+    for idx, tag in enumerate(char_tags):
+        ordinal = (
+            SCENE_ORDINALS[idx] if idx < len(SCENE_ORDINALS) else f"number {idx + 1}"
+        )
+        lines.append(
+            f"Draw the character from {tag} exactly where the {ordinal} person in {scene} "
+            f"stands (count people from left to right): same position, same size, "
+            f"same pose, same facing direction."
+        )
+
+    if char_tags:
+        one = len(char_tags) == 1
+        lines.append(
+            f"The {'character' if one else 'characters'} from {char_range} "
+            f"{'REPLACES that person' if one else 'REPLACE those people'} completely; "
+            f"the people of {scene} must not appear. "
+            f"Hair, faces, skin, clothing and accessories come ONLY from the character "
+            f"references ({char_range}), never from {scene}."
+        )
+        lines.append(
+            f"Exactly {'one person' if one else f'{len(char_tags)} people'} in the final "
+            f"picture. Photorealistic photograph, same lighting as {scene}."
+        )
+
+    return "\n".join(lines)
+
 
 # --------------------------------------------------------------------------
 # @ 解析
@@ -139,10 +199,15 @@ def _tag(template: str, n: int) -> str:
         return f"image {n}"
 
 
-def resolve_prompt(prompt: str, cards: list[dict], template: str):
+def resolve_prompt(prompt: str, cards: list[dict], template: str, priority=None):
     """把 prompt 里的 @卡名 换成模型能看懂的引用标记。
 
     返回 (新 prompt, 引用顺序的 card 列表, 未匹配到的 @名字列表)
+
+    ``priority`` 是个判定函数。给了它（场景参考模式），返回的引用列表会把命中的卡
+    整体提到最前面，编号也跟着从 image 1 开始 —— 场景图永远是图 1，跟 @ 写在第几个无关。
+    为什么允许这么调：用户脑子里就是「照片定构图，@ 的角色往上顶」，
+    再要求他把 @参考1 写在句首只会多一个出错点（1.5.5 的固定说明就是这么来的）。
     """
     prompt = prompt or ""
     cards = [c for c in cards if c.get("name")]
@@ -165,6 +230,11 @@ def resolve_prompt(prompt: str, cards: list[dict], template: str):
         idx = int(m.group(1))
         if idx not in order:
             order.append(idx)
+
+    if priority is not None:
+        front = [i for i in order if priority(slots[i])]
+        rest = [i for i in order if not priority(slots[i])]
+        order = front + rest
 
     final_of: dict[int, int] = {slot_idx: n for n, slot_idx in enumerate(order, start=1)}
 
@@ -323,8 +393,10 @@ class CharacterWorkbench:
     )
     OUTPUT_TOOLTIPS = (
         "按 prompt 中 @ 的先后顺序排列的参考图 batch（角色卡 + 快速参考图混排编号）。"
+        "开了场景参考时，场景图固定排最前。"
         "给「一次吃一批图」的模型用（Qwen-Image 编辑、IPAdapter 之类）",
-        "角色设定块 + 已把 @卡名 替换成引用标记的提示词。直接接到采样节点的 prompt 上",
+        "场景说明（可选）+ 角色设定块 + 已把 @卡名 替换成引用标记的提示词。"
+        "直接接到采样节点的 prompt 上，不用再另外拼固定说明",
         "第几张图对应哪张卡、带设定送出了几张，核对用",
         "本次实际送出的参考图张数",
         "角色设定块 + 你写的原文。不做 @ 替换、不自动加 image 编号，给 Qwen2.1 参考出图、Character Sheet 这类固定触发句的工作流用",
@@ -335,6 +407,7 @@ class CharacterWorkbench:
     DESCRIPTION = (
         "选卡上台，用 @卡名 引用。也可以把外面临时拿来的图拖/粘进「快速参考图」，"
         "同样用 @参考N 引用 —— 这些图不进卡库，用完即扔。"
+        "打开「场景/姿势参考」后，快速参考图只提供构图和姿势，@ 的角色依次顶掉照片里的人。"
         "右边「参考图1..6」是单独出口：视频模型每路只吃一张图，就一路接一张。"
     )
     OUTPUT_NODE = False
@@ -373,6 +446,14 @@ class CharacterWorkbench:
 
         prompt = state.get("prompt") or ""
 
+        # 场景/姿势参考模式：第一张图不画人，只出构图和姿势，
+        # @ 的角色依次顶掉照片里的人。开不开由节点上的开关决定（payload.scene）。
+        scene_mode = bool(state.get("scene"))
+
+        def _is_scene(card) -> bool:
+            """哪些引用算「场景/姿势图」：临时参考图，或者分类是场景的卡。"""
+            return bool(card.get("quick")) or card.get("kind") == "scene"
+
         # 引用标记：节点上选的那个优先于全局设置。
         # 为什么要按节点选：Qwen 编辑认 "image 1"，H3 视频只认 "<Picture 1>"，
         # 全局设置只能二选一，来回切太容易出洋相。
@@ -402,11 +483,18 @@ class CharacterWorkbench:
         entities = cards + [c for c in quick_cards if not c.get("missing")]
         _dedupe_quick_names(entities)
 
-        new_prompt, used_cards, dangling = resolve_prompt(prompt, entities, template)
+        new_prompt, used_cards, dangling = resolve_prompt(
+            prompt, entities, template, _is_scene if scene_mode else None
+        )
 
         # prompt 里一个 @ 都没有 —— 全台送上，按上台顺序编号
         if not used_cards and entities:
             used_cards = list(entities)
+            if scene_mode:
+                # 编号要跟 used_cards 的顺序走，场景图仍然排在最前
+                used_cards = [c for c in used_cards if _is_scene(c)] + [
+                    c for c in used_cards if not _is_scene(c)
+                ]
             renumbered = f"{new_prompt}".strip()
             if renumbered:
                 tags = " ".join(_tag(template, i) for i in range(1, len(entities) + 1))
@@ -423,12 +511,31 @@ class CharacterWorkbench:
             settings.get("descTemplate") or DEFAULT_DESC_TPL,
             settings.get("descMode") or "core",
         )
-        if desc_block:
-            head = f"{new_prompt}".strip()
-            new_prompt = f"{desc_block}\n\n{head}" if head else desc_block
+
+        # 场景/姿势参考的通用说明：只讲「图 1 定构图和姿势、图 2..N 的角色顶掉里面的人」，
+        # 不含任何具体外观 —— 换照片、换卡都不用动它，这才是「只写一处」。
+        scene_block = ""
+        scene_cards, char_cards = [], []
+        if scene_mode:
+            scene_cards = [c for c in used_cards if _is_scene(c)]
+            char_cards = [c for c in used_cards if not _is_scene(c)]
+            if scene_cards:
+                n_scene = len(scene_cards)
+                scene_block = build_scene_block(
+                    [_tag(template, i) for i in range(1, n_scene + 1)],
+                    [
+                        _tag(template, i)
+                        for i in range(n_scene + 1, n_scene + len(char_cards) + 1)
+                    ],
+                )
+
+        head = f"{new_prompt}".strip()
+        new_prompt = "\n\n".join(p for p in (scene_block, desc_block, head) if p)
 
         # 「原始提示词」也要带设定块 —— Qwen2.1 参考出图这类工作流接的是这一路。
         # 它的「原始」指的是不替换 @、不自动补 image 编号，不是「不带任何附加信息」。
+        # 场景说明不往这里放：它整段都在讲 image N 的替换关系，
+        # 而这一路没有做编号替换，塞进去只会自相矛盾。
         raw_out = prompt
         if desc_block:
             head = f"{prompt}".strip()
@@ -475,6 +582,20 @@ class CharacterWorkbench:
             )
 
         mapping = "\n".join(mapping_lines) if mapping_lines else "（没有引用任何卡）"
+        if scene_mode:
+            if scene_block:
+                names = "、".join(c.get("name", "?") for c in scene_cards)
+                span = f"image 1..{len(scene_cards)}" if len(scene_cards) > 1 else "image 1"
+                mapping = (
+                    f"场景/姿势参考：{names}（{span}，已自动加替换说明）\n{mapping}"
+                )
+            else:
+                mapping = (
+                    "⚠️ 开了「场景/姿势参考」，但这次没有 @ 任何快速参考图/场景卡，"
+                    "所以没加替换说明。\n"
+                    "拖一张照片进「快速参考图」，在提示词里 @ 它即可。\n"
+                ) + mapping
+                print("[怪兽牌组] 场景参考模式已开，但没有引用场景图")
         if desc_applied:
             mode_label = {"off": "关闭", "core": "身份锚定", "full": "全部设定"}.get(
                 (settings.get("descMode") or "core").lower(), "身份锚定"
